@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>MDNTR</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.3/css/all.min.css">
+    <style>
+        .text-input {
+            position: relative;
+        }
+        .char-limit {
+            font-size: 12px;
+            color: #999;
+            position: absolute;
+            bottom: 10px;
+            right: 10px;
+            pointer-events: none;
+        }
+        .from-text {
+            padding-bottom: 30px; /* Adjust padding to make space for the char-limit */
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="button-container">
+            <button id="textButton">Text Translation</button>
+            <button id="fileButton">File Translation</button>
+        </div>
+        
+        <div class="wrapper" id="textInterface">
+            <form method="POST">
+                <input type="hidden" name="input_type" value="text">
+                <div class="text-input">
+                    <textarea spellcheck="false" name="text" id="text-input" class="from-text" placeholder="Enter text "></textarea>
+                    <div class="char-limit" id="char-limit">5000 characters remaining</div>
+                    <textarea spellcheck="false" readonly class="to-text" id="text-output" placeholder="Translation">{{ translated_text }}</textarea>
+                </div>
+                <ul class="controls">
+                    <li class="row from">
+                        <div class="icons">
+                            <i id="from-speak" class="fas fa-volume-up"></i>
+                        </div>
+                        <select class="language-select" name="from_lang" id="from-language">
+                            <option value="auto">Auto-detect</option>
+                            {% for lang in languages %}
+                            <option value="{{ lang.code }}">{{ lang.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </li>
+                    <li class="exchange">
+                        <i class="fas fa-exchange-alt"></i>
+                    </li>
+                    <li class="row to">
+                        <select class="language-select" name="to_lang" id="to-language">
+                            {% for lang in languages %}
+                            <option value="{{ lang.code }}">{{ lang.name }}</option>
+                            {% endfor %}
+                        </select>
+                        <div class="icons">
+                            <i id="to-speak" class="fas fa-volume-up"></i>
+                            <i id="to-copy" class="fas fa-copy"></i>
+                        </div>
+                    </li>
+                </ul>
+                <div id="text-error" class="error-message" style="display: none;"></div>
+            </form>
+        </div>
+
+        <div class="wrapper" id="fileInterface" style="display: none;">
+            <form method="POST" enctype="multipart/form-data">
+                <input type="hidden" name="input_type" value="file">
+                <div class="form-group">
+                    <label for="file">Upload File:</label>
+                    <input type="file" name="file" id="file" required>
+                </div>
+                <div class="form-group">
+                    <label for="file_type">File Type:</label>
+                    <select name="file_type" id="file_type" required>
+                        <option value=".txt">Text File (.txt)</option>
+                        <option value=".pdf">PDF File (.pdf)</option>
+                        <option value=".docx">Word Document (.docx)</option>
+                        <option value=".pptx">PowerPoint Presentation (.pptx)</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="from_lang">From Language:</label>
+                    <select name="from_lang" id="from_lang" required>
+                        <option value="auto">Auto-detect</option>
+                        {% for lang in languages %}
+                        <option value="{{ lang.code }}">{{ lang.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="to_lang">To Language:</label>
+                    <select name="to_lang" id="to_lang" required>
+                        {% for lang in languages %}
+                        <option value="{{ lang.code }}">{{ lang.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div id="file-error" class="error-message" style="display: none;"></div>
+                <button type="submit">Translate File</button>
+            </form>
+            {% if error %}
+            <p class="error-message">{{ error }}</p>
+            {% endif %}
+        </div>
+    </div>
+
+    <script>
+                document.getElementById('textButton').addEventListener('click', function() {
+            document.getElementById('textInterface').style.display = 'block';
+            document.getElementById('fileInterface').style.display = 'none';
+        });
+
+        document.getElementById('fileButton').addEventListener('click', function() {
+            document.getElementById('textInterface').style.display = 'none';
+            document.getElementById('fileInterface').style.display = 'block';
+        });
+
+
+
+        const maxCharacters = 5000;
+        const textInput = document.getElementById('text-input');
+        const textOutput = document.getElementById('text-output');
+        const fromLanguage = document.getElementById('from-language');
+        const toLanguage = document.getElementById('to-language');
+        const textError = document.getElementById('text-error');
+        const charLimit = document.getElementById('char-limit');
+
+        textInput.addEventListener('input', function() {
+            const text = textInput.value;
+            let fromLang = fromLanguage.value;
+            const toLang = toLanguage.value;
+
+            // Update character limit
+            const remainingCharacters = maxCharacters - text.length;
+            charLimit.textContent = `${remainingCharacters} characters remaining`;
+
+            if (text.trim() === "") {
+                textOutput.value = "";
+                return;
+            }
+
+            if (fromLang === 'auto') {
+                // Call auto-detection API
+                fetch('/detect', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ text: text })
+                })
+                .then(response => response.json())
+                .then(data => {
+                    fromLang = data.detected_lang;
+                    translateText(text, fromLang, toLang);
+                })
+                .catch(error => {
+                    textError.textContent = 'An error occurred while detecting language.';
+                    textError.style.display = 'block';
+                });
+            } else {
+                translateText(text, fromLang, toLang);
+            }
+        });
+
+        function translateText(text, fromLang, toLang) {
+            fetch('/translate', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    text: text,
+                    from_lang: fromLang,
+                    to_lang: toLang
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.error) {
+                    textError.textContent = data.error;
+                    textError.style.display = 'block';
+                } else {
+                    textError.style.display = 'none';
+                    textOutput.value = data.translated_text;
+                }
+            })
+            .catch(error => {
+                textError.textContent = 'An error occurred while translating.';
+                textError.style.display = 'block';
+            });
+        }
+
+        fromLanguage.addEventListener('change', function() {
+            textInput.dispatchEvent(new Event('input'));
+        });
+
+        toLanguage.addEventListener('change', function() {
+            textInput.dispatchEvent(new Event('input'));
+        });
+
+        document.getElementById('to-copy').addEventListener('click', function() {
+            const textOutput = document.getElementById('text-output');
+            textOutput.select();
+            textOutput.setSelectionRange(0, 99999); // For mobile devices
+
+            navigator.clipboard.writeText(textOutput.value).then(() => {
+                alert('Text copied to clipboard!');
+            }).catch(err => {
+                alert('Failed to copy text: ' + err);
+            });
+        });
+
+        document.querySelector('.exchange .fas').addEventListener('click', function() {
+            // Swap the text areas' values
+            const fromText = document.getElementById('text-input');
+            const toText = document.getElementById('text-output');
+            const tempText = fromText.value;
+            fromText.value = toText.value;
+            toText.value = tempText;
+
+            // Swap the selected languages
+            const fromLanguage = document.getElementById('from-language');
+            const toLanguage = document.getElementById('to-language');
+            const tempLang = fromLanguage.value;
+            fromLanguage.value = toLanguage.value;
+            toLanguage.value = tempLang;
+
+            // Re-set the text directions
+            setTextDirection();
+
+            // Trigger the input event to re-translate the new text
+            fromText.dispatchEvent(new Event('input'));
+        });
+
+        // Function to set text direction based on selected language
+        function setTextDirection() {
+            const rtlLanguages = ['ar', 'he', 'fa', 'ur']; // List of right-to-left language codes
+            if (rtlLanguages.includes(fromLanguage.value)) {
+                textInput.setAttribute('dir', 'rtl');
+            } else {
+                textInput.removeAttribute('dir');
+            }
+            if (rtlLanguages.includes(toLanguage.value)) {
+                textOutput.setAttribute('dir', 'rtl');
+            } else {
+                textOutput.removeAttribute('dir');
+            }
+        }
+
+        fromLanguage.addEventListener('change', setTextDirection);
+        toLanguage.addEventListener('change', setTextDirection);
+
+        // Initial call to set direction on page load
+        setTextDirection();
+    </script>
+</body>
+</html>
